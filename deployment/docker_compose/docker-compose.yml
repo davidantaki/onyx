@@ -459,9 +459,11 @@ services:
   nginx:
     image: nginx:1.25.5-alpine
     restart: unless-stopped
+    network_mode: "service:tailscale_serve"
     # nginx will immediately crash with `nginx: [emerg] host not found in upstream`
     # if api_server / web_server are not up
     depends_on:
+      - tailscale_serve
       - api_server
       - web_server
     env_file:
@@ -473,9 +475,6 @@ services:
       - NGINX_PROXY_CONNECT_TIMEOUT=${NGINX_PROXY_CONNECT_TIMEOUT:-300}
       - NGINX_PROXY_SEND_TIMEOUT=${NGINX_PROXY_SEND_TIMEOUT:-300}
       - NGINX_PROXY_READ_TIMEOUT=${NGINX_PROXY_READ_TIMEOUT:-300}
-    ports:
-      - "${HOST_PORT_80:-80}:80"
-      - "${HOST_PORT:-3000}:80" # allow for localhost:3000 usage, since that is the norm
     volumes:
       - ../data/nginx:/etc/nginx/conf.d
     # PRODUCTION: Add SSL certificate volumes for HTTPS support:
@@ -495,6 +494,33 @@ services:
     command: >
       /bin/sh -c "dos2unix /etc/nginx/conf.d/run-nginx.sh
       && /etc/nginx/conf.d/run-nginx.sh app.conf.template"
+
+  tailscale_serve:
+    image: tailscale/tailscale:latest
+    profiles: ["tailscale-serve"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY:-}
+      - TS_HOSTNAME=${TS_HOSTNAME:-s1-onyx}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_ENABLE_HEALTH_CHECK=true
+      - TS_LOCAL_ADDR_PORT=[::]:9002
+      - TS_USERSPACE=false
+    ports:
+      - "${HOST_PORT_80:-80}:80"
+      - "${HOST_PORT:-3000}:80" # preserve local localhost:3000 access via shared namespace
+    volumes:
+      - tailscale_state:/var/lib/tailscale
+      - ./tailscale:/config
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - net_admin
+      - sys_module
 
   cache:
     image: redis:7.4-alpine
@@ -577,6 +603,7 @@ volumes:
   db_volume:
   vespa_volume: # Created by the container itself
   minio_data:
+  tailscale_state:
   # Caches to prevent re-downloading models, not strictly necessary
   model_cache_huggingface:
   indexing_huggingface_model_cache:
